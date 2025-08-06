@@ -1,0 +1,512 @@
+.data
+
+# ===========================================================
+#Main data structures. These definitions cannot be changed.
+
+h_m0: .word 128
+w_m0: .word 784
+m0: .zero 401408                #h_m0 * w_m0 * 4 bytes
+
+h_m1: .word 10
+w_m1: .word 128
+m1: .zero 5120                  #h_m1 * w_m1 * 4 bytes
+
+h_input: .word 784
+w_input: .word 1
+input: .zero 3136               #h_input * w_input * 4 bytes
+
+h_h: .word 128
+w_h: .word 1
+h: .zero 512                    #h_h * w_h * 4 bytes
+
+h_o: .word 10
+w_o: .word 1
+o: .zero 40                     #h_o * w_o * 4 bytes
+
+
+# ===========================================================
+# Here you can define any additional data structures that your program might need
+
+# ===========================================================
+
+m0_path: .string "---"
+m1_path: .string "---"
+input_path: .string "---"
+
+# ===========================================================
+.text
+
+main:
+    # Set up arguments for *classify* function
+    la a0, m0_path
+    la a1, m1_path
+    la a2, input_path
+    jal ra, classify
+    
+    j exit
+
+# ===========================================================
+# FUNCTION: abs
+#   Computes absolute value of the int stored at a0
+# Arguments:
+#   a0, a pointer to int
+# Returns:
+#   Nothing (modifies value in memory)
+# ===========================================================
+abs:
+    lw t0, 0(a0)        # Load int value
+    bge t0, zero, done  # If value =< 0, skip negation
+    sub t0, x0, t0      # t0 = -t0
+    sw t0, 0(a0)        # Store back to memory
+done:
+    jr ra                  # Return to the caller
+# ============================================================
+# FUNCTION: relu
+#   Applies ReLU on each element of the array (in-place)
+# Arguments:
+#   a0 = pointer to int array
+#   a1 = array length
+# Exceptions:
+#   - If the length of the array is less than 1,
+#     this function terminates the program with error code 36
+# ============================================================
+relu:          
+    mv t4, a0                        # Copy array address to t4          
+    li a0, 36                        # Error 36, vector lenght less than 1
+    ble a1, x0, exit_with_error      # Vector lenght less than 1
+    mv t0, x0                        # t0: i (t0 is vector index)
+    loop_begin:      
+        slli t1, t0, 2               # t1: i words       (multiply i by 4)           
+        add t2, t1, t4               # t2: pointer to array[i]    (point to element i)
+        lw t3, 0(t2)                 # t3: array[i]                 (element i)
+        ble x0, t3, continue_relu         # if (0<=array[i]): continue  (change to 0 if negative)
+        sw x0, 0(t2)                 # Store 0 at t2
+        continue_relu:
+            addi t0, t0, 1           # i++    (increase index by 1)
+            blt t0, a1, loop_begin   # (i<N) loop_begin    (restart loop)
+loop_end_relu:
+    jr ra                  # Return to the caller
+# =================================================================
+# FUNCTION: Given an int array, return the index of the largest
+#   element. If there are multiple, return the one
+#   with the smallest index.
+# Arguments:
+#   a0 (int*) is the pointer to the start of the array
+#   a1 (int)  is the number of elements in the array
+# Returns:
+#   a0 (int)  is the first index of the largest element
+# Exceptions:
+#   - If the length of the array is less than 1,
+#     this function terminates the program with error code 37
+# =================================================================
+argmax:
+    mv t4, a0                    # Copy array address to t4
+    li a0, 36                    # Error 36, vector lenght less than 1
+    ble a1, x0, exit_with_error  # Raise error
+    add t0, x0, x0               # t0: i    (t0: is the current index)
+    add t1, t0, x0               # t1: i_max    (t1: is where we keep the max index)
+    lw t2, 0(t4)                 # t2: max    (t2: is where we keep the value of the max index)
+    loop_argmax:      
+        slli t3, t0, 2           # t3: i words   (multiply i by 4)
+        add t3, t3, t4           # t3: pointer to array[i]    (point to element i)
+        lw t3, 0(t3)             # t3: array[i]     (element i)
+    
+        ble t3, t2, continue_arg     # (array[i]<=max) continue
+        add t1, t0, x0           # i_max = i      (change max index)
+        add t2, t3, x0           # max = array[i]    (change max value)
+    continue_arg:
+        addi t0, t0, 1           # i++ (increase index)
+        blt t0, a1, loop_argmax   # (i<N) loop_begin    (restart loop)
+loop_end_arg:
+    mv a0, t1                    # a0: i_max
+    jr ra                        # Return to the caller
+# =======================================================
+# FUNCTION: Dot product of 2 int arrays
+# Arguments:
+#   a0 (int*) - Pointer to the start of arr0
+#   a1 (int*) - Pointer to the start of arr1
+#   a2 (int)  - Number of elements to use
+#   a3 (int)  - Jump used by arr1
+#   a7 (int)  - 0 both arrays use bytes, 1 one uses bytes the other uses words
+# Returns:
+#   a0 (int)  - The dot product of arr0 and arr1
+# Exceptions:
+#   - If a2 < 1, exit with error code 38
+# =======================================================
+dotproduct:
+    # Check for valid length (a2 >= 1)
+    li t0, 1               # Load constant 1 into t0
+    blt a2, t0, error38    # If length < 1, branch to error handler
+    
+    # Initialize accumulator and index
+    li t0, 0         # t0 <- result accumulator (sum)
+    li t1, 0         # t1 <- loop index k
+    
+dp_loop:
+    # Loop exit: if k >= length, end loop
+    bge t1, a2, dp_end # If t1 >= a2, jump to dp_end 
+    
+    # Loads A[i][k]
+    add t3, a0, t1   # A + icols_A + k
+    lb t4, 0(t3)     # A[i][k]
+    
+    # Loads B[k][j]
+    mul t5, t1, a3   # k cols_B
+    slli t2, a7, 1
+    sll t5, t5, t2
+    add t5, a1, t5   # B + kcols_B + j
+    
+    # Load B[k][j] depending on element size
+    beq a7, x0, bb_1
+    lw t5, 0(t5)     # B[k][j]
+    j skip_bb   
+    bb_1:
+    lb t5, 0(t5)
+    skip_bb:
+
+    # Multiply and accumulate
+    mul t5, t5, t4   # A[i][k] B[k][j]
+    add t0, t0, t5   # Adds to result
+    
+    # Increment index and repeat
+    addi t1, t1, 1   # k++
+    j dp_loop
+    
+dp_end:
+    # Place result in return register and return
+    mv a0, t0        # returns result
+    jr ra
+         
+error38:
+    # Handle invalid length error
+    li a0, 38
+    j exit_with_error
+  
+# =======================================================
+# FUNCTION: Matrix Multiplication of 2 integer matrices
+#   d = matmul(m0, m1)
+#
+# Arguments:
+#   a0 (int*)  - pointer to the start of m0     (Matrix A)
+#   a1 (int*)  - pointer to the start of m1     (Matrix B)
+#   a2 (int)   - number of rows in m0 (A)             [rows_A]
+#   a3 (int)   - number of columns in m0 (A)          [cols_A]
+#   a4 (int)   - number of rows in m1 (B)             [rows_B]
+#   a5 (int)   - number of columns in m1 (B)          [cols_B]
+#   a6 (int*)  - pointer to the start of d            (Matrix C = A x B)
+#   a7 (int)   - 0 if both matrices use bytes, 1 if one uses byte and the other uses word
+#
+# Returns:
+#   None (void); result is stored in memory pointed to by a6 (d)
+#
+# Exceptions:
+#  - If the height or width of any of the matrices is less than 1,
+#    this function terminates the program with error core 39
+#  - If the number of columns in matrix A is not equal to the number
+#    of rows in matrix B, it terminates with error code 40
+# =======================================================
+matmul:
+    # Error checks for dimensions
+    li t0, 1
+    blt a2, t0, error39
+    blt a3, t0, error39
+    blt a4, t0, error39
+    blt a5, t0, error39
+    bne a3, a4, error40
+  
+    addi sp, sp, -16
+    sw ra, 12(sp)
+    sw s0, 8(sp)     # Saves s0
+    sw s1, 4(sp)
+    sw s2, 0(sp)
+    mv s0, a6        # Saves the original adress
+    mv s1, a0  # Save base of m0
+    mv s2, a1  # Save base of m1
+    li t0, 0         # i = 0 (A rows)
+outer_loop:
+    bge t0, a2, end_matmul # If i >= rows_A, it ends
+    li t1, 0         # j = 0 (B columns)
+    inner_loop:
+        bge t1, a5, next_row # If j >= cols_B, next line
+    
+        # Prepares dotproduct arguments
+        # a0 already right
+        # a1 already right
+        # Save a2, a3 (will be modified for dotproduct)
+        addi sp, sp, -8
+        sw a2, 4(sp)
+        sw a3, 0(sp)
+        
+        # Calculates offset for A: i * cols_A * 4
+        mul t2, t0, a3   # i * cols_A
+        add a0, s1, t2   # A + i * cols_A
+        
+        # Set arguments for dotproduct
+        mv a2, a3        # cols_A (dotproduct size)
+        mv a3, a5        # cols_B (B jump)
+        
+        # Compute B's column offset: j * (1 if byte, 4 if word)
+        slli t2, a7, 1         # t2 = a7 * 2 (shift amount: 0 or 2)
+        sll t2, t1, t2         # t2 = j << shift_amount
+        add a1, s2, t2         # a1 = base_B + offset
+  
+        # Saves registers used in dotproduct
+        addi sp, sp, -12
+        sw t0, 8(sp)
+        sw t1, 4(sp)
+        sw t2, 0(sp)
+        jal ra, dotproduct
+        lw t2, 0(sp)
+        lw t1, 4(sp)
+        lw t0, 8(sp)
+        lw a3, 12(sp)
+        lw a2, 16(sp)
+        addi sp, sp, 20
+        
+        # Calculates position for C: (i * cols_B + j) * 4
+        mul t2, t0, a5   # i * cols_B
+        add t2, t2, t1   # + j
+        slli t2, t2, 2   # in bytes **********
+        add t2, s0, t2   # C + offset
+        sw a0, 0(t2)     # Saves result
+        
+        # Restore base addresses for next iteration
+        mv a0, s1
+        mv a1, s2
+        addi t1, t1, 1   # j++
+        j inner_loop
+
+next_row:
+    addi t0, t0, 1   # i++
+    j outer_loop
+    
+end_matmul:
+    # Restore registers and return
+    lw s2, 0(sp)
+    lw s1, 4(sp)
+    lw s0, 8(sp)
+    lw ra, 12(sp)
+    addi sp, sp, 16
+    jr ra
+  
+error39:
+    li a0, 39
+    j exit_with_error
+
+error40:
+    li a0, 40
+    j exit_with_error
+######################################################################
+# Function: read_file(char* filename, byte* buffer, int length)
+# Input:
+#   a0: pointer to null-terminated filename string
+#   a1: destination buffer
+#   a2: number of bytes to read
+# Output:
+#   a0: number of bytes read (return value from syscall)
+# Exceptions:
+#   - Error code 41 if error in the file descriptor
+#   - Error code 42 If the length of the bytes to read is less than 1
+######################################################################
+read_file:
+    # --- Open syscall preparation ---
+    addi sp, sp, -4   # Set up arguments for open ecall
+    sw a1, 0(sp)
+    li a1, 0
+    li a7, 1024       # open ecall
+    ecall
+     
+    # --- Open return handling ---
+    mv t0, a0       # t0 holds the return from open (file decriptor or -1)
+    li a0, 41
+    li t6, -1
+    beq t0, t6, exit_with_error
+
+    # --- Read syscall preparation ---
+    mv a0, t0       # a0 <- file decriptor
+    lw a1, 0(sp)
+    addi, sp, sp, 4       # restores a1
+    li a7, 63           # read ecall
+    ecall
+    
+    # --- Read return handling ---
+    mv t2, a0
+    li a0, 41
+    beq t2, t6, exit_with_error
+    li a0, 42
+    ble a2, x0, exit_with_error
+    
+    # --- Close syscall and return ---
+    mv a0, t0   # restores a0 <- file decriptor
+    li a7, 57
+    ecall                    #close
+    jr ra                   # Return to the caller
+# =======================================================
+# FUNCTION: Classify decimal digit from input image
+#   d = classify(A, B, input)
+#
+# Arguments:
+#   a0 (string*)  - pathname of file with the weight matrix m0
+#   a1 (string*)  - pathname of file with the weight matrix m1
+#   a2 (string*)  - pathname of file with the input image in Raw PGM format
+#
+# Returns:
+#   a0 (int) - value of the classified decimal digit
+#
+# =======================================================
+classify:
+    addi sp, sp, -56
+    sw s0, 0(sp)
+    sw s1, 4(sp)
+    sw s2, 8(sp)
+    sw s3, 12(sp)
+    sw s4, 16(sp)
+    sw s5, 20(sp)
+    sw s6, 24(sp)
+    sw s7, 28(sp)
+    sw s8, 32(sp)
+    sw s9, 36(sp)
+    sw a0, 40(sp)            #Saves inicial arguments values
+    sw a1, 44(sp)
+    sw a2, 48(sp)
+    sw ra, 52(sp) 
+  
+    ##### READ m0 #####
+    la a1, m0
+    lw t0, h_m0
+    lw t1, w_m0
+    mul s0, t0, t1    #s0<-len(buffer_m0)
+    mv a2, s0
+    jal ra, read_file
+    mv s1, a1     #s1<-buffer_m0
+    
+    ##### CONVERT m0 #####
+    mv a0, s1
+    mv a1, s0
+    jal ra, byte_change
+           
+    ##### READ m1 #####
+    lw a0, 44(sp)   # load pathname of file with the weight matrix m1
+    la a1, m1
+    lw t0, h_m1
+    lw t1, w_m1            
+    mul s2, t0, t1     #s2<- len(buffer_m1)
+    mv a2, s2
+    jal ra, read_file
+    mv s3, a1     #s3<-buffer_m1
+        
+    #prepare arguments for byte_chage
+    mv a0, s3
+    mv a1, s2
+    jal ra, byte_change
+
+    ##### READ input #####
+    lw a0, 48(sp)
+    la a1, input
+    lw t0, h_input
+    lw t1, w_input
+    mul s4, t0, t1     #s4<- len(buffer_input)
+    addi a2, s4, 12
+    jal ra, read_file
+    mv s5, a1     #s5<-buffer_input
+ 
+    # skip PGM header (12 bytes)
+    addi s5, s5, 12
+ 
+    ##### h = matmul(m0, input) #####
+    la s6, h            #s6<- h
+    mv a0, s1
+    mv a1, s5
+    lw a2, h_m0
+    lw a3, w_m0
+    lw a4, h_input
+    lw a5, w_input
+    mv a6, s6
+    li a7, 0
+    jal ra, matmul
+    
+    ##### relu(h) #####
+    lw t0, h_h
+    lw t1, w_h
+    mul s7, t0, t1     #s7 <- len(h)
+    mv a0, s6 
+    mv a1, s7
+    jal ra, relu
+    
+    ##### o = matmul(m1, h) #####
+    la s8, o            #s8<- o
+    mv a0, s3
+    mv a1, s6
+    lw a2, h_m1
+    lw a3, w_m1
+    lw a4, h_h
+    lw a5, w_h
+    mv a6, s8
+    li a7, 1
+    jal ra, matmul
+    
+    ##### argmax(o) #####
+    lw t0, h_o
+    lw t1, w_o
+    mul s9, t0, t1     #s9 <- len(o)
+    mv a0, s8
+    mv a1, s9
+    jal ra, argmax # <- Result in a0
+    
+    # Print result
+    li a7, 1
+    ecall       # print a0
+    
+    # Restore
+    lw s0, 0(sp)
+    lw s1, 4(sp)
+    lw s2, 8(sp)
+    lw s3, 12(sp)
+    lw s4, 16(sp)
+    lw s5, 20(sp)
+    lw s6, 24(sp)
+    lw s7, 28(sp)
+    lw s8, 32(sp)
+    lw s9, 36(sp)
+    lw ra, 52(sp)
+    addi sp, sp, 56
+    jr ra                    # Return to the caller
+
+
+
+# =======================================================
+# Exit procedures
+# =======================================================
+# Exits the program (with code 0)
+exit:
+    li a7, 10   # Exit syscall code
+    ecall       # Terminate the program
+# Exits the program with an error
+# Arguments:
+# a0 (int) is the error code
+# You need to load a0 the error to a0 before to jump here
+exit_with_error:
+    li a7, 93          # Exit system call
+    ecall              # Terminate program
+
+
+######################################################################
+# Function: byte_change(int* matrix, int lenght)
+# convert matrix from [0,64] to [-32,32]
+# Input:
+#   a0: pointer to the start of a matrix
+#   a1: matrix lenght
+# Return:
+#   void (nothing): adds -32 to every value of the matrix
+######################################################################
+byte_change:
+    li t0, 0
+    mv t1, a0
+    loop_byte:    
+        add t2, t1, t0
+        lbu t3, 0(t2)
+        addi t3, t3, -32
+        sb t3, 0(t2)
+        addi t0, t0, 1
+        blt t0, a1, loop_byte
+    jr ra
